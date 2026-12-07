@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func validManifestJSON() string {
@@ -70,6 +71,48 @@ func TestFetch_Unreachable_ReturnsError(t *testing.T) {
 
 	if _, err := Fetch(context.Background(), http.DefaultClient, url+WellKnownPath); err == nil {
 		t.Fatal("expected an error when the manifest endpoint is unreachable")
+	}
+}
+
+func TestFetch_SlowServer_TimesOut(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(5 * time.Second)
+		w.Write([]byte(validManifestJSON()))
+	}))
+	defer ts.Close()
+
+	client := &http.Client{Timeout: 200 * time.Millisecond}
+	start := time.Now()
+	_, err := Fetch(context.Background(), client, ts.URL+WellKnownPath)
+	elapsed := time.Since(start)
+
+	if err == nil {
+		t.Fatal("expected a timeout error for a slow manifest endpoint")
+	}
+	if elapsed > 3*time.Second {
+		t.Fatalf("fetch should have stopped at the client timeout, took %v", elapsed)
+	}
+}
+
+func TestFetch_OversizedManifest_ReturnsError(t *testing.T) {
+	oversized := strings.Repeat("a", MaxManifestBytes+1024)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(oversized))
+	}))
+	defer ts.Close()
+
+	_, err := Fetch(context.Background(), ts.Client(), ts.URL+WellKnownPath)
+	if err == nil {
+		t.Fatal("expected an error for an oversized manifest response")
+	}
+	if !strings.Contains(err.Error(), "exceeds") {
+		t.Fatalf("expected a size-limit error, got: %v", err)
+	}
+}
+
+func TestNewFetchClient_HasBoundedTimeout(t *testing.T) {
+	if got := NewFetchClient().Timeout; got != 10*time.Second {
+		t.Fatalf("expected the discovery fetch client to time out at 10s, got %v", got)
 	}
 }
 

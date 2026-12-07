@@ -17,10 +17,29 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 )
 
 // WellKnownPath is the conventional path a project serves its manifest at.
 const WellKnownPath = "/.well-known/sutra-agent.json"
+
+// MaxManifestBytes caps how much of a manifest response Fetch reads. A
+// manifest is a small JSON document; anything larger is a broken or
+// hostile endpoint, and reading it unbounded risks OOM on the gateway's
+// startup path.
+const MaxManifestBytes = 1 << 20 // 1 MB
+
+// fetchTimeout bounds one manifest fetch end to end — connect, send,
+// and read — when the caller uses NewFetchClient.
+const fetchTimeout = 10 * time.Second
+
+// NewFetchClient returns the HTTP client discovery callers should pass
+// to Fetch. Discovery runs on the gateway's startup path, so a hung or
+// slow manifest endpoint must not stall startup: this client bounds the
+// whole exchange to fetchTimeout, matching the finanxe client's pattern.
+func NewFetchClient() *http.Client {
+	return &http.Client{Timeout: fetchTimeout}
+}
 
 // ArgType is a manifest argument's declared type.
 type ArgType string
@@ -94,7 +113,10 @@ type Manifest struct {
 // Fetch retrieves and parses the manifest at url. Any outcome other than
 // a 200 with a well-formed JSON body — connection failure, timeout,
 // non-200 status, malformed JSON — is returned as a wrapped, descriptive
-// error; Fetch never panics on untrusted remote input.
+// error; Fetch never panics on untrusted remote input. The response body
+// is capped at MaxManifestBytes; a larger response is an error, never a
+// bigger allocation. Callers should pass NewFetchClient so the fetch
+// itself is also bounded in time.
 func Fetch(ctx context.Context, client *http.Client, url string) (*Manifest, error) {
 	if client == nil {
 		client = http.DefaultClient
@@ -111,9 +133,14 @@ func Fetch(ctx context.Context, client *http.Client, url string) (*Manifest, err
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(resp.Body)
+	// Read at most one byte past the cap so an oversized response is
+	// detected and rejected instead of being read fully into memory.
+	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxManifestBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("manifest: reading response from %s: %w", url, err)
+	}
+	if len(body) > MaxManifestBytes {
+		return nil, fmt.Errorf("manifest: response from %s exceeds the %d-byte size limit for a manifest", url, MaxManifestBytes)
 	}
 
 	if resp.StatusCode != http.StatusOK {
