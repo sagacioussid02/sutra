@@ -144,7 +144,7 @@ func registerDiscoveredTools(reg *registry.Registry, store *discovery.Store, sou
 	}
 
 	for _, src := range sources {
-		m, err := manifest.Fetch(ctx, http.DefaultClient, src.ManifestURL)
+		m, err := manifest.Fetch(ctx, manifest.NewFetchClient(), src.ManifestURL)
 		if err != nil {
 			log.Printf("gateway: discovery: %s: could not fetch manifest, skipping this run: %v", src.Name, err)
 			continue

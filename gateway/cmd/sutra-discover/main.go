@@ -69,7 +69,7 @@ func main() {
 func runSource(ctx context.Context, store *discovery.Store, src discoverysrc.Source, approver string, scanner *bufio.Scanner, out io.Writer) {
 	fmt.Fprintf(out, "\n=== %s ===\n", src.ManifestURL)
 
-	m, err := manifest.Fetch(ctx, http.DefaultClient, src.ManifestURL)
+	m, err := manifest.Fetch(ctx, manifest.NewFetchClient(), src.ManifestURL)
 	if err != nil {
 		fmt.Fprintf(out, "error fetching manifest: %v\n", err)
 		return
